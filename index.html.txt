@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D-симулятор манипулятора</title>
+    <script src="https://plot.ly"></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 15px; background: #f8f9fa; color: #212529; }
+        h1 { font-size: 1.4rem; margin-bottom: 15px; text-align: center; }
+        .container { max-width: 1100px; margin: 0 auto; display: grid; grid-template-columns: 1fr; gap: 15px; }
+        @media (min-width: 850px) { .container { grid-template-columns: 320px 1fr; } }
+        .card { background: #fff; padding: 15px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+        .slider-group { margin-bottom: 12px; }
+        .slider-group label { display: flex; justify-content: space-between; font-size: 0.9rem; font-weight: 500; margin-bottom: 4px; }
+        input[type="range"] { width: 100%; accent-color: #1f77b4; cursor: pointer; }
+        .status-ok { background: #d1e7dd; color: #0f5132; padding: 10px; border-radius: 8px; font-weight: 600; text-align: center; margin-bottom: 10px; }
+        .status-err { background: #f8d7da; color: #842029; padding: 10px; border-radius: 8px; font-weight: 600; text-align: center; margin-bottom: 10px; }
+        .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 0.9rem; }
+        .metric-box { background: #f1f3f5; padding: 8px; border-radius: 8px; }
+        .metric-val { font-size: 1.1rem; font-weight: 700; color: #1f77b4; }
+        .charts-2d { display: grid; grid-template-columns: 1fr; gap: 15px; margin-top: 15px; }
+        @media (min-width: 850px) { .charts-2d { grid-template-columns: 1fr 1fr; } }
+    </style>
+</head>
+<body>
+
+<h1>🦾 3D-симулятор кинематики трёхзвенного манипулятора</h1>
+
+<div class="container">
+    <div class="card">
+        <h3 style="margin-top:0">⚙️ Параметры робота</h3>
+        <div class="slider-group">
+            <label>Высота базы L1 (см) <span id="val-L1">5.0</span></label>
+            <input type="range" id="L1" min="2" max="10" step="0.5" value="5">
+        </div>
+        <div class="slider-group">
+            <label>Длина плеча L2 (см) <span id="val-L2">8.0</span></label>
+            <input type="range" id="L2" min="4" max="15" step="0.5" value="8">
+        </div>
+        <div class="slider-group">
+            <label>Предплечье L3 (см) <span id="val-L3">6.0</span></label>
+            <input type="range" id="L3" min="3" max="12" step="0.5" value="6">
+        </div>
+
+        <h3>🎯 Координаты цели</h3>
+        <div class="slider-group">
+            <label>Цель X (см) <span id="val-tx">7.0</span></label>
+            <input type="range" id="tx" min="-15" max="15" step="0.5" value="7">
+        </div>
+        <div class="slider-group">
+            <label>Цель Y (см) <span id="val-ty">5.0</span></label>
+            <input type="range" id="ty" min="-15" max="15" step="0.5" value="5">
+        </div>
+        <div class="slider-group">
+            <label>Цель Z (см) <span id="val-tz">8.0</span></label>
+            <input type="range" id="tz" min="0" max="20" step="0.5" value="8">
+        </div>
+
+        <h3>⏱️ Симуляция движения</h3>
+        <div class="slider-group">
+            <label>Прогресс (t) <span id="val-t">1.00</span></label>
+            <input type="range" id="t" min="0" max="1" step="0.05" value="1">
+        </div>
+    </div>
+
+    <div>
+        <div class="card" style="margin-bottom: 15px;">
+            <div id="status-box" class="status-ok">✅ Цель в рабочей зоне!</div>
+            <div class="metrics">
+                <div class="metric-box">Объём рабочей зоны:<br><span class="metric-val" id="vol-val">0 см³</span></div>
+                <div class="metric-box">Ошибка до цели:<br><span class="metric-val" id="err-val">0.00 см</span></div>
+                <div class="metric-box" style="grid-column: span 2;">
+                    Углы суставов: <b>θ₁ = <span id="ang1">0</span>°</b> | <b>θ₂ = <span id="ang2">0</span>°</b> | <b>θ₃ = <span id="ang3">0</span>°</b>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div id="plot3d" style="width:100%; height:420px;"></div>
+        </div>
+    </div>
+</div>
+
+<div style="max-width: 1100px; margin: 15px auto 0;" class="card">
+    <h3 style="margin-top:0">📈 Анализ плавности траектории (полином 5-й степени)</h3>
+    <div class="charts-2d">
+        <div id="plotAng" style="width:100%; height:280px;"></div>
+        <div id="plotVel" style="width:100%; height:280px;"></div>
+    </div>
+</div>
+
+<script>
+function matMul(A, B) {
+    let res = Array.from({length: 4}, () => Array(4).fill(0));
+    for (let i = 0; i < 4; i++) {
+        for (let j = 0; j < 4; j++) {
+            for (let k = 0; k < 4; k++) {
+                res[i][j] += A[i][k] * B[k][j];
+            }
+        }
+    }
+    return res;
+}
+function rotZ(t) { let c = Math.cos(t), s = Math.sin(t); return [[c,-s,0,0],[s,c,0,0],[0,0,1,0],[0,0,0,1]]; }
+function rotY(t) { let c = Math.cos(t), s = Math.sin(t); return [[c,0,s,0],[0,1,0,0],[-s,0,c,0],[0,0,0,1]]; }
+function transX(L) { return [[1,0,0,L],[0,1,0,0],[0,0,1,0],[0,0,0,1]]; }
+function transZ(L) { return [[1,0,0,0],[0,1,0,0],[0,0,1,L],[0,0,0,1]]; }
+
+function forwardKinematics(thetas, lengths) {
+    let [t1, t2, t3] = thetas, [L1, L2, L3] = lengths;
+    let p0 = Array(3).fill(0);
+    let T1 = matMul(rotZ(t1), transZ(L1));
+    let p1 = [T1.at(0).at(3), T1.at(1).at(3), T1.at(2).at(3)];
+    let T2 = matMul(T1, matMul(rotY(t2), transX(L2)));
+    let p2 = [T2.at(0).at(3), T2.at(1).at(3), T2.at(2).at(3)];
+    let T3 = matMul(T2, matMul(rotY(t3), transX(L3)));
+    let p3 = [T3.at(0).at(3), T3.at(1).at(3), T3.at(2).at(3)];
+    return [p0, p1, p2, p3];
+}
+
+function inverseKinematics(target, lengths) {
+    let thetas = [0.1, -0.5, 0.5];
+    let eps = 1e-5, lambda = 0.01;
+    for (let iter = 0; iter < 150; iter++) {
+        let cur = forwardKinematics(thetas, lengths).at(3);
+        let err = [target.at(0)-cur.at(0), target.at(1)-cur.at(1), target.at(2)-cur.at(2)];
+        if (Math.hypot(...err) < 1e-3) break;
+
+        let J = Array.from({length: 3}, () => Array(3).fill(0));
+        for (let i = 0; i < 3; i++) {
+            let thStep = [...thetas]; thStep[i] += eps;
+            let pStep = forwardKinematics(thStep, lengths).at(3);
+            for (let r = 0; r < 3; r++) J[r][i] = (pStep[r] - cur[r]) / eps;
+        }
+        let JJT = Array.from({length: 3}, () => Array(3).fill(0));
+        for (let r = 0; r < 3; r++) {
+            for (let c = 0; c < 3; c++) {
+                for (let k = 0; k < 3; k++) JJT[r][c] += J[r][k] * J[c][k];
+                if (r === c) JJT[r][c] += lambda * lambda;
+            }
+        }
+        let inv = inv3x3(JJT);
+        let tmp = Array(3).fill(0);
+        for (let r = 0; r < 3; r++) {
+            for (let c = 0; c < 3; c++) tmp[r] += inv[r][c] * err[c];
+        }
+        for (let i = 0; i < 3; i++) {
+            for (let r = 0; r < 3; r++) thetas[i] += 0.5 * J[r][i] * tmp[r];
+        }
+    }
+    return thetas.map(t => ((t + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI);
+}
+
+function inv3x3(m) {
+    let m00 = m.at(0).at(0), m01 = m.at(0).at(1), m02 = m.at(0).at(2);
+    let m10 = m.at(1).at(0), m11 = m.at(1).at(1), m12 = m.at(1).at(2);
+    let m20 = m.at(2).at(0), m21 = m.at(2).at(1), m22 = m.at(2).at(2);
+    let det = m00*(m11*m22 - m21*m12) - m01*(m10*m22 - m12*m20) + m02*(m10*m21 - m11*m20);
+    let invDet = 1 / (det || 1e-9);
+    return [
+        [(m11*m22 - m21*m12)*invDet, (m02*m21 - m01*m22)*invDet, (m01*m12 - m02*m11)*invDet],
+        [(m12*m20 - m10*m22)*invDet, (m00*m22 - m02*m20)*invDet, (m10*m02 - m00*m12)*invDet],
+        [(m10*m21 - m20*m11)*invDet, (m20*m01 - m00*m21)*invDet, (m00*m11 - m10*m01)*invDet]
+    ];
+}
+
+function smoothTraj(q0, q1, t) {
+    let s = 10 * t**3 - 15 * t**4 + 6 * t**5;
+    return q0.map((v, i) => v + s * (q1[i] - v));
+}
+function smoothVel(q0, q1, t) {
+    let ds = 30 * t**2 - 60 * t**3 + 30 * t**4;
+    return q0.map((v, i) => ds * (q1[i] - v));
+}
+
+function update() {
+    let L1 = +document.getElementById('L1').value;
+    let L2 = +document.getElementById('L2').value;
+    let L3 = +document.getElementById('L3').value;
+    let tx = +document.getElementById('tx').value;
+    let ty = +document.getElementById('ty').value;
+    let tz = +document.getElementById('tz').value;
+    let tProg = +document.getElementById('t').value;
+
+    ['L1','L2','L3','tx','ty','tz'].forEach(id => document.getElementById('val-' + id).innerText = (+document.getElementById(id).value).toFixed(1));
+    document.getElementById('val-t').innerText = tProg.toFixed(2);
+
+    let lengths = [L1, L2, L3], target = [tx, ty, tz];
+    let dist = Math.hypot(tx, ty, tz - L1);
+    let rMax = L2 + L3, rMin = Math.abs(L2 - L3);
+    let vol = (4 / 3) * Math.PI * (rMax**3 - rMin**3);
+    let isOk = (dist >= rMin && dist <= rMax);
+
+    let stBox = document.getElementById('status-box');
+    stBox.className = isOk ? 'status-ok' : 'status-err';
+    stBox.innerText = isOk ? '✅ Цель в рабочей зоне!' : `❌ Цель вне зоны! Радиус: [${rMin.toFixed(1)}; ${rMax.toFixed(1)}] см`;
+    document.getElementById('vol-val').innerText = vol.toFixed(1) + ' см³';
+
+    let qStart = [0, -Math.PI / 3, Math.PI / 3];
+    let qEnd = inverseKinematics(target, lengths);
+    let qCur = smoothTraj(qStart, qEnd, tProg);
+    let pts = forwardKinematics(qCur, lengths);
+    let endEff = pts.at(3);
+
+    document.getElementById('err-val').innerText = Math.hypot(tx - endEff.at(0), ty - endEff.at(1), tz - endEff.at(2)).toFixed(2) + ' см';
+    document.getElementById('ang1').innerText = (qCur.at(0) * 180 / Math.PI).toFixed(1);
+    document.getElementById('ang2').innerText = (qCur.at(1) * 180 / Math.PI).toFixed(1);
+    document.getElementById('ang3').innerText = (qCur.at(2) * 180 / Math.PI).toFixed(1);
+
+let xs = [], ys = [], zs = [];
+for (let i = 0; i <= 16; i++) {
+let u = i * 2 * Math.PI / 16, rx = [], ry = [], rz = [];
+for (let j = 0; j <= 10; j++) {
+let v = j * Math.PI / 10;
+rx.push(rMax * Math.cos(u) * Math.sin(v));
+ry.push(rMax * Math.sin(u) * Math.sin(v));
+rz.push(rMax * Math.cos(v) + L1);
+}
+xs.push(rx); ys.push(ry); zs.push(rz);
+}
+let maxR = L1 + L2 + L3;
+Plotly.react('plot3d', [
+{ x: pts.map(p => p.at(0)), y: pts.map(p => p.at(1)), z: pts.map(p => p.at(2)), mode: 'lines+markers', name: 'Робот', line: {color: '#1f77b4', width: 8}, marker: {size: 5, color: ['black','orange','orange','red']} },
+{ x: [tx], y: [ty], z: [tz], mode: 'markers', name: 'Цель', marker: {size: 8, color: isOk ? 'green' : 'crimson', symbol: 'diamond'} },
+{ x: xs, y: ys, z: zs, type: 'surface', opacity: 0.12, showscale: false, colorscale: [[0,'cyan'],[1,'cyan']], hoverinfo: 'skip' }
+], {
+margin: {l:0, r:0, b:0, t:0},
+scene: { xaxis:{range:[-maxR,maxR], title:'X'}, yaxis:{range:[-maxR,maxR], title:'Y'}, zaxis:{range:[0,maxR+2], title:'Z'}, aspectmode:'cube' }
+});
+let tGrid = Array.from({length: 50}, (, i) => i / 49);
+let names = ['База (θ₁)', 'Плечо (θ₂)', 'Локоть (θ₃)'], cols = ['#1f77b4', '#ff7f0e', '#2ca02c'];
+let indices = Array.from({length: 3}, (, i) => i);
+let trAng = indices.map(idx => ({ x: tGrid, y: tGrid.map(t => smoothTraj(qStart, qEnd, t).at(idx) * 180 / Math.PI), mode: 'lines', name: names.at(idx), line: {color: cols.at(idx), width: 2.5} }));
+let trVel = indices.map(idx => ({ x: tGrid, y: tGrid.map(t => smoothVel(qStart, qEnd, t).at(idx) * 180 / Math.PI), mode: 'lines', name: names.at(idx), line: {color: cols.at(idx), width: 2.5} }));
+let vLine = [{ type: 'line', x0: tProg, x1: tProg, y0: 0, y1: 1, yref: 'paper', line: {color: 'red', dash: 'dash'} }];
+Plotly.react('plotAng', trAng, { title: 'Углы суставов θ(t)', margin: {l:40,r:10,t:35,b:30}, shapes: vLine, showlegend: false });
+Plotly.react('plotVel', trVel, { title: 'Угловая скорость ω(t)', margin: {l:40,r:10,t:35,b:30}, shapes: vLine, showlegend: true, legend: {orientation: 'h', y: -0.25} });
+}
+document.querySelectorAll('input').forEach(el => el.addEventListener('input', update));
+update();
+
+</script>
+</body>
+</html>
